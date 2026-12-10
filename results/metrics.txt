@@ -1,0 +1,15 @@
+Test accuracy: 86.3%  (1263/1464 unseen images)
+
+Confusion matrix (rows = true class, columns = predicted class):
+                        defect          good
+defect                     663            69
+good                       132           600
+
+              precision    recall  f1-score   support
+
+      defect       0.83      0.91      0.87       732
+        good       0.90      0.82      0.86       732
+
+    accuracy                           0.86      1464
+   macro avg       0.87      0.86      0.86      1464
+weighted avg       0.87      0.86      0.86      1464

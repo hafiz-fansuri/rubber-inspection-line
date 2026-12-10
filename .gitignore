@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.pyc
+data/
+.claude/
+kaggle.json
+*.csv.tmp

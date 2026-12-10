@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rubber Inspection Line</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <!-- Inline SVG icons (Lucide-style), referenced with <use href="#i-..."> -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 4l14 8-14 8z" fill="currentColor"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z" fill="currentColor"/></symbol>
+    <symbol id="i-step" viewBox="0 0 24 24"><path d="M5 4l10 8-10 8zM17 4h3v16h-3z" fill="currentColor"/></symbol>
+    <symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7M3 4v5h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m0 0l-5-5m5 5l5-5M4 21h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 21V9m0 0l-5 5m5-5l5 5M4 3h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3l10 18H2zM12 10v5M12 18v.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  </svg>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true"></span>
+      <div>
+        <h1>Rubber Inspection Line</h1>
+        <p class="sub">AI surface-defect check on real production-line rubber images</p>
+      </div>
+    </div>
+    <nav class="tabs" role="tablist" aria-label="Views">
+      <button role="tab" id="tab-line" aria-selected="true" aria-controls="view-line">Line</button>
+      <button role="tab" id="tab-photo" aria-selected="false" aria-controls="view-photo" tabindex="-1">Inspect a photo</button>
+    </nav>
+    <div class="status">
+      <span class="pill" id="run-pill"><span class="dot"></span><span id="run-text">Paused</span></span>
+      <span class="pill mono" id="device-pill">Model: …</span>
+    </div>
+  </header>
+
+  <main>
+    <!-- ============ LINE VIEW ============ -->
+    <section id="view-line" role="tabpanel" aria-labelledby="tab-line" class="view">
+      <div class="grid">
+        <div class="col-main">
+          <div class="card line-card">
+            <canvas id="line" aria-label="Animated conveyor: items pass a sensor and camera; the pusher arm removes rejected items" role="img"></canvas>
+          </div>
+
+          <div class="card controls" aria-label="Line controls">
+            <div class="btn-row">
+              <button class="btn primary" id="btn-run"><svg class="ic"><use href="#i-play"/></svg><span>Start</span></button>
+              <button class="btn" id="btn-step" title="Run until the next item is inspected"><svg class="ic"><use href="#i-step"/></svg><span>Step</span></button>
+              <button class="btn" id="btn-reset"><svg class="ic"><use href="#i-reset"/></svg><span>Reset</span></button>
+            </div>
+            <div class="field">
+              <label for="speed">Belt speed <output id="speed-out" class="mono">150 px/s</output></label>
+              <input type="range" id="speed" min="40" max="320" step="20" value="150">
+            </div>
+            <div class="field">
+              <label for="thr">Reject threshold <output id="thr-out" class="mono">50%</output></label>
+              <input type="range" id="thr" min="5" max="95" step="5" value="50" aria-describedby="thr-help">
+              <p class="help" id="thr-help">Reject when the AI's fault probability is at or above this. Lower = catch more defects but throw away more good parts.</p>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2>Inspection log</h2>
+              <button class="btn small" id="btn-csv"><svg class="ic"><use href="#i-download"/></svg><span>Export CSV</span></button>
+            </div>
+            <div class="table-wrap">
+              <table id="log">
+                <thead><tr><th>#</th><th>Tile</th><th>AI decision</th><th>Fault prob.</th><th>True label</th><th>Outcome</th><th>Time</th></tr></thead>
+                <tbody><tr class="empty"><td colspan="7">Press <b>Start</b> (or Space) to run the line.</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <aside class="col-side">
+          <div class="kpis">
+            <div class="kpi"><span class="k-label">Inspected</span><span class="k-val mono" id="k-n">0</span></div>
+            <div class="kpi"><span class="k-label">AI accuracy</span><span class="k-val mono" id="k-acc">–</span></div>
+            <div class="kpi ok"><span class="k-label">Passed</span><span class="k-val mono" id="k-pass">0</span></div>
+            <div class="kpi bad"><span class="k-label">Rejected</span><span class="k-val mono" id="k-rej">0</span></div>
+            <div class="kpi"><span class="k-label">Check time</span><span class="k-val mono" id="k-ms">–</span></div>
+            <div class="kpi"><span class="k-label">Throughput</span><span class="k-val mono" id="k-tp">–</span></div>
+          </div>
+
+          <div class="card">
+            <h2>Outcomes</h2>
+            <ul class="outcomes">
+              <li><svg class="ic ok"><use href="#i-check"/></svg><span>Defects caught</span><b class="mono" id="o-caught">0</b></li>
+              <li><svg class="ic bad"><use href="#i-x"/></svg><span>Defects escaped</span><b class="mono" id="o-escaped">0</b></li>
+              <li><svg class="ic warn"><use href="#i-alert"/></svg><span>Good parts rejected</span><b class="mono" id="o-false">0</b></li>
+              <li><svg class="ic ok"><use href="#i-check"/></svg><span>Good parts passed</span><b class="mono" id="o-goodpass">0</b></li>
+            </ul>
+            <p class="help">Escaped defects are the costly mistake: a faulty part reaches the customer.</p>
+          </div>
+
+          <div class="card">
+            <h2>Accuracy over time</h2>
+            <canvas id="spark" class="spark" role="img" aria-label="Running accuracy chart"></canvas>
+            <p class="help" id="spark-note">Running accuracy of the last decisions.</p>
+          </div>
+
+          <div class="card last">
+            <h2>Last inspection</h2>
+            <div class="last-body">
+              <img id="last-img" alt="Last inspected tile" width="112" height="112">
+              <dl>
+                <dt>AI decision</dt><dd id="last-dec">–</dd>
+                <dt>Fault prob.</dt><dd class="mono" id="last-p">–</dd>
+                <dt>True label</dt><dd id="last-true">–</dd>
+              </dl>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ============ PHOTO VIEW ============ -->
+    <section id="view-photo" role="tabpanel" aria-labelledby="tab-photo" class="view" hidden>
+      <div class="grid">
+        <div class="col-main">
+          <div class="card drop" id="drop" tabindex="0" role="button" aria-describedby="drop-help">
+            <svg class="ic big"><use href="#i-upload"/></svg>
+            <p><b>Drop a rubber surface photo here</b> or <span class="link">choose a file</span></p>
+            <p class="help" id="drop-help">JPG or PNG, up to 15 MB. The photo is cut into tiles and each tile gets a fault probability.</p>
+            <input type="file" id="file" accept="image/*" hidden>
+          </div>
+          <p class="error" id="photo-error" role="alert" hidden></p>
+          <div class="demo-row" id="demo-row" hidden>
+            <span class="help">Or try a sample photo the model never saw:</span>
+            <div id="demo-list" class="chips"></div>
+          </div>
+          <div class="card photo-card" id="photo-card" hidden>
+            <canvas id="photo" role="img" aria-label="Photo with defect heat map"></canvas>
+            <p class="help mono" id="photo-hover">Hover over a tile to see its fault probability.</p>
+          </div>
+        </div>
+        <aside class="col-side">
+          <div class="card">
+            <h2>Part verdict</h2>
+            <div class="verdict" id="verdict"><span class="help">No photo inspected yet.</span></div>
+          </div>
+          <div class="card">
+            <div class="field">
+              <label for="thr2">Reject threshold <output id="thr2-out" class="mono">50%</output></label>
+              <input type="range" id="thr2" min="5" max="95" step="5" value="50" aria-describedby="thr2-help">
+              <p class="help" id="thr2-help">Same setting as the Line view. Tiles at or above it are flagged.</p>
+            </div>
+            <label class="check"><input type="checkbox" id="show-boxes" checked> Show human-annotated defects (sample photos only)</label>
+          </div>
+          <div class="card">
+            <h2>Legend</h2>
+            <div class="legend"><span class="ramp" aria-hidden="true"></span><div class="ramp-labels mono"><span>0%</span><span>50%</span><span>100%</span></div></div>
+            <ul class="legend-list">
+              <li><span class="sw flag" aria-hidden="true"></span>Flagged tile (≥ threshold)</li>
+              <li><span class="sw box" aria-hidden="true"></span>Annotated defect (ground truth)</li>
+              <li><span class="sw skip" aria-hidden="true"></span>Background, not judged</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h2>Most suspicious tiles</h2>
+            <ol class="top" id="top-tiles"><li class="help">–</li></ol>
+          </div>
+        </aside>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <span>Simulated: belt, sensor, arm. Real: ResNet18 trained on <a href="https://www.kaggle.com/datasets/arashlagzian/irudd-industrial-rubber-defect-detection-dataset" target="_blank" rel="noopener">IRuDD</a> production-line images (CC BY 4.0).</span>
+    <span class="keys">Keys: <kbd>Space</kbd> start/pause · <kbd>S</kbd> step · <kbd>R</kbd> reset</span>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
