@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "One inspection: a part on the line, and a photo",
+    "output": "docs/diagrams/inspection-sequence.html",
+    "quality_profile": "showcase",
+    "locale": "en"
+  },
+  "participants": [
+    { "id": "op", "type": "external", "label": "Operator", "sublabel": "watches the line" },
+    { "id": "page", "type": "frontend", "label": "Web page", "sublabel": "app.js" },
+    { "id": "srv", "type": "backend", "label": "app.py", "sublabel": "Inspector" },
+    { "id": "net", "type": "database", "label": "ResNet18", "sublabel": "model.pt, GPU" }
+  ],
+  "segments": [
+    { "from": 140, "to": 420, "label": "A part on the line" },
+    { "from": 430, "to": 760, "label": "Inspect a photo" }
+  ],
+  "messages": [
+    { "id": "next", "from": "page", "to": "srv", "y": 160, "label": "GET /api/next (keeps 3 queued)", "variant": "emphasis", "note": "retries every 2 s if the server is down" },
+    { "id": "pred1", "from": "srv", "to": "net", "y": 220, "label": "predict(tile)", "variant": "default" },
+    { "id": "probs1", "from": "net", "to": "srv", "y": 250, "label": "class probabilities", "variant": "return" },
+    { "id": "tile", "from": "srv", "to": "page", "y": 285, "label": "JPEG + probs + true label + ms", "variant": "return", "note": "part enters the belt; at the sensor P(fault) = 1 − P(good) is compared with the threshold" },
+    { "id": "show", "from": "page", "to": "op", "y": 365, "label": "REJECT → arm pushes to bin, or PASS", "variant": "emphasis", "note": "log, KPIs, outcome grid, screen-reader note" },
+    { "id": "upload", "from": "op", "to": "page", "y": 450, "label": "drop photo / pick sample", "variant": "default" },
+    { "id": "inspect", "from": "page", "to": "srv", "y": 480, "label": "POST /api/inspect (≤ 15 MB)", "variant": "emphasis", "note": "scale longer side to 1280 px; edge-aligned 160 px tiles; skip blank tiles" },
+    { "id": "pred2", "from": "srv", "to": "net", "y": 560, "label": "predict(all tiles, one batch)", "variant": "default" },
+    { "id": "probs2", "from": "net", "to": "srv", "y": 590, "label": "probabilities per tile", "variant": "return" },
+    { "id": "result", "from": "srv", "to": "page", "y": 625, "label": "tiles [x, y, p] + annotated boxes", "variant": "return", "note": "REJECT if a tile ≥ part threshold (90 %), CHECK if a tile ≥ tile threshold, else PASS" },
+    { "id": "verdict", "from": "page", "to": "op", "y": 715, "label": "heat map + verdict + suspicious list", "variant": "emphasis" }
+  ],
+  "activations": [
+    { "participant": "page", "from": 155, "to": 370 },
+    { "participant": "srv", "from": 160, "to": 290 },
+    { "participant": "net", "from": 215, "to": 255 },
+    { "participant": "page", "from": 445, "to": 720 },
+    { "participant": "srv", "from": 480, "to": 630 },
+    { "participant": "net", "from": 555, "to": 595 }
+  ],
+  "cards": [
+    { "dot": "emerald", "title": "Where decisions happen", "items": ["The model only gives probabilities", "The page turns them into decisions, so moving a threshold applies instantly"] },
+    { "dot": "orange", "title": "Two thresholds for a photo", "items": ["A photo has ~32 tiles; one false alarm shouldn't scrap a good part", "CHECK sends borderline parts to a person"] }
+  ]
+}

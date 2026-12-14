@@ -25,6 +25,17 @@ from prepare_data import IMG_EXT, is_blank
 from train import EVAL_TF, build_model
 
 MAX_UPLOAD = 15 * 1024 * 1024  # 15 MB: reject anything bigger before reading it
+TRAIN_SIDE = 1280              # longer side of the IRuDD photos the model was trained on
+
+
+def tile_positions(w, h, t):
+    """Top-left corners of t×t tiles covering a w×h image; the last row/column is aligned to the edge."""
+    def starts(n):
+        if n < t:
+            return []
+        s = list(range(0, n - t + 1, t))
+        return s + [n - t] if s[-1] != n - t else s
+    return [(x, y) for y in starts(h) for x in starts(w)]
 
 
 class Inspector:
@@ -58,8 +69,12 @@ class Inspector:
         return p.cpu().tolist(), ms
 
     def info(self):
+        try:  # test-set trade-off written by make_charts.py; optional
+            curve = json.loads(Path("results/threshold.json").read_text())
+        except (OSError, ValueError):
+            curve = None
         return {"classes": self.classes, "good": self.good, "device": self.device.upper(),
-                "tiles": len(self.pool), "tile": self.tile, "test": self.test_line}
+                "tiles": len(self.pool), "tile": self.tile, "test": self.test_line, "curve": curve}
 
     def next_tile(self):
         path, true = self.pool[self.next_i % len(self.pool)]
@@ -72,22 +87,30 @@ class Inspector:
                 "name": path.name, "true": true, "probs": dict(zip(self.classes, probs)), "ms": round(ms, 2)}
 
     def inspect_photo(self, data, filename):
-        img = Image.open(io.BytesIO(data)).convert("RGB")
+        img = Image.open(io.BytesIO(data))
+        if img.width * img.height > 40_000_000:  # a small file can hold a huge image; refuse before decoding it
+            raise ValueError("image too large")
+        img = img.convert("RGB")
+        # Tiles only mean the same thing as in training if the photo is at the same scale (IRuDD: 1280 px wide).
+        # Only shrink: enlarging a small photo would show the model blurry texture it never saw.
+        # shortcut: assumes a camera view like IRuDD's (~25 cm above the part); calibrate px-per-mm for a real camera.
+        scale = min(1, TRAIN_SIDE / max(img.size))
+        if scale != 1:
+            img = img.resize((round(img.width * scale), round(img.height * scale)), Image.LANCZOS)
         w, h, t = *img.size, self.tile
         spots, crops = [], []
-        for r in range(h // t):
-            for c in range(w // t):
-                crop = img.crop((c * t, r * t, c * t + t, r * t + t))
-                if not is_blank(crop):  # same rule as training: background tiles aren't judged
-                    spots.append((r, c))
-                    crops.append(crop)
-        grid = [[None] * (w // t) for _ in range(h // t)]
-        ms = 0.0
+        for x, y in tile_positions(w, h, t):
+            crop = img.crop((x, y, x + t, y + t))
+            if not is_blank(crop):  # same rule as training: background tiles aren't judged
+                spots.append((x, y))
+                crops.append(crop)
+        tiles, ms = [{"x": x, "y": y, "p": None} for x, y in tile_positions(w, h, t)], 0.0
         if crops:
             probs, ms = self.predict(crops)
             gi = self.classes.index(self.good)
-            for (r, c), p in zip(spots, probs):
-                grid[r][c] = round(1 - p[gi], 4)  # probability of any fault
+            p_by_spot = {s: round(1 - p[gi], 4) for s, p in zip(spots, probs)}  # probability of any fault
+            for tile in tiles:
+                tile["p"] = p_by_spot.get((tile["x"], tile["y"]))
         # If this is one of the bundled demo photos, also send the human-annotated boxes.
         boxes = []
         label = self.photos_dir / (Path(filename).stem + ".txt")
@@ -97,7 +120,7 @@ class Inspector:
                 if len(parts) == 5:
                     cx, cy, bw, bh = map(float, parts[1:])
                     boxes.append([cx - bw / 2, cy - bh / 2, bw, bh])  # fractions of width/height
-        return {"width": w, "height": h, "tile": t, "grid": grid, "boxes": boxes,
+        return {"width": w, "height": h, "tile": t, "tiles": tiles, "boxes": boxes,
                 "judged": len(crops), "ms": round(ms, 2)}
 
 
@@ -109,7 +132,6 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
 
@@ -132,12 +154,17 @@ class Handler(SimpleHTTPRequestHandler):
         if self.path == "/api/demo-photos":
             names = sorted(p.name for p in self.inspector.photos_dir.glob("*") if p.suffix.lower() in IMG_EXT)
             return self.send_json(names)
+        if self.path.startswith("/api/"):
+            return self.send_json({"error": "not found"}, 404)
         return super().do_GET()
 
     def do_POST(self):
         if self.path != "/api/inspect":
             return self.send_json({"error": "not found"}, 404)
-        size = int(self.headers.get("Content-Length") or 0)
+        try:
+            size = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return self.send_json({"error": "Bad Content-Length header."}, 400)
         if not 0 < size <= MAX_UPLOAD:
             return self.send_json({"error": "Photo must be between 1 byte and 15 MB."}, 413)
         data = self.rfile.read(size)
@@ -145,9 +172,13 @@ class Handler(SimpleHTTPRequestHandler):
             result = self.inspector.inspect_photo(data, self.headers.get("X-Filename", ""))
         except Exception:  # not an image, or a damaged one
             return self.send_json({"error": "That file could not be read as an image."}, 400)
-        if not result["grid"] or not result["grid"][0]:
+        if not result["tiles"]:
             return self.send_json({"error": f"Photo is smaller than one {result['tile']}px tile."}, 400)
         return self.send_json(result)
+
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-cache")  # browsers re-check web/ files, so an update shows at once
+        super().end_headers()
 
     def log_message(self, fmt, *args):
         pass  # keep the console quiet

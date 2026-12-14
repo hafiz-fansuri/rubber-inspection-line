@@ -3,6 +3,7 @@
 Usage:  python make_charts.py          (needs models/model.pt, results/history.csv, data/crops)
 """
 import csv
+import json
 from pathlib import Path
 
 import matplotlib
@@ -14,7 +15,7 @@ from sklearn.metrics import confusion_matrix
 
 from train import EVAL_TF, build_model
 
-DOCS, DATA = Path("docs"), Path("data/crops")
+DOCS, DATA = Path("docs/images"), Path("data/crops")
 BLUE, ORANGE, GREY = "#2563EB", "#EA580C", "#64748B"  # colour-blind-safe pair
 plt.rcParams.update({"figure.dpi": 150, "font.size": 10, "axes.spines.top": False, "axes.spines.right": False})
 
@@ -128,11 +129,14 @@ def mistakes(rows):
 
 
 def main():
-    DOCS.mkdir(exist_ok=True)
+    DOCS.mkdir(parents=True, exist_ok=True)
     rows = predict_test()
     training_curve()
     confusion(rows)
     trade = threshold_tradeoff(rows)
+    # The app reads this to show "at this threshold: catches X%, rejects Y% of good parts".
+    Path("results/threshold.json").write_text(json.dumps(
+        {f"{round(t * 100)}": [round(c, 1), round(f, 1)] for t, c, f in trade}))
     counts = dataset_bars()
     accs = edge_vs_surface(rows)
     mistakes(rows)

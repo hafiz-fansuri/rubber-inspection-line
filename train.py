@@ -9,6 +9,7 @@ Usage:  python train.py            (options: --epochs 15 --data data/crops --mod
 Output: models/model.pt  and  results/metrics.txt (accuracy + confusion matrix on unseen test images)
 """
 import argparse
+import os
 import time
 from pathlib import Path
 
@@ -19,7 +20,7 @@ from sklearn.metrics import classification_report, confusion_matrix
 
 MEAN, STD = [0.485, 0.456, 0.406], [0.229, 0.224, 0.225]  # ImageNet colour statistics
 
-# Same preprocessing is used by line_sim.py, so the simulator sees images exactly as in testing.
+# Same preprocessing is used by app.py, so the simulator sees images exactly as in testing.
 EVAL_TF = transforms.Compose([
     transforms.Resize((224, 224)),
     transforms.ToTensor(),
@@ -76,8 +77,12 @@ def main():
         raise SystemExit(f"Can't tell which class means 'good'. Classes: {classes}. Use --good-class.")
     print(f"Classes: {classes}   (good = '{good}')")
 
-    loader = lambda ds, shuffle: torch.utils.data.DataLoader(ds, args.batch, shuffle=shuffle)
-    train_dl, val_dl, test_dl = loader(train_ds, True), loader(val_ds, False), loader(test_ds, False)
+    # Worker processes decode/augment JPEGs in parallel so the GPU isn't left waiting on one CPU core.
+    # Only for training, and only 2: on Windows each worker loads its own copy of PyTorch (~1.5 GB RAM).
+    workers = min(2, os.cpu_count() or 1)
+    loader = lambda ds, shuffle, n: torch.utils.data.DataLoader(
+        ds, args.batch, shuffle=shuffle, num_workers=n, pin_memory=device == "cuda", persistent_workers=n > 0)
+    train_dl, val_dl, test_dl = loader(train_ds, True, workers), loader(val_ds, False, 0), loader(test_ds, False, 0)
 
     model = models.resnet18(weights=models.ResNet18_Weights.DEFAULT)  # downloads ~45 MB once
     model.fc = nn.Linear(model.fc.in_features, len(classes))
@@ -90,6 +95,7 @@ def main():
     loss_fn = nn.CrossEntropyLoss(weight=weights)
     opt = torch.optim.AdamW(model.parameters(), lr=3e-4, weight_decay=1e-4)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, args.epochs)
+    scaler = torch.amp.GradScaler(enabled=device == "cuda")
 
     best_acc, out = -1.0, Path(args.model)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -99,11 +105,14 @@ def main():
         model.train()
         t0, total_loss = time.time(), 0.0
         for x, y in train_dl:
-            x, y = x.to(device), y.to(device)
+            x, y = x.to(device, non_blocking=True), y.to(device, non_blocking=True)
             opt.zero_grad()
-            loss = loss_fn(model(x), y)
-            loss.backward()
-            opt.step()
+            # Mixed precision: most maths in 16-bit on the GPU (faster), scaler keeps small gradients from vanishing.
+            with torch.autocast(device_type=device, enabled=device == "cuda"):
+                loss = loss_fn(model(x), y)
+            scaler.scale(loss).backward()
+            scaler.step(opt)
+            scaler.update()
             total_loss += loss.item() * len(y)
         sched.step()
         ys, ps = evaluate(model, val_dl, device)

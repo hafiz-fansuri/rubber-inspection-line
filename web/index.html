@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
-  <!-- Inline SVG icons (Lucide-style), referenced with <use href="#i-..."> -->
+  <!-- Inline SVG icons (Lucide-style), used with <use href="#i-..."> -->
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 4l14 8-14 8z" fill="currentColor"/></symbol>
     <symbol id="i-pause" viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z" fill="currentColor"/></symbol>
@@ -18,8 +18,11 @@
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></symbol>
     <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3l10 18H2zM12 10v5M12 18v.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="currentColor"/></symbol>
+    <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0zM12 18v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
   </svg>
 
+  <a class="skip" href="#main">Skip to content</a>
   <header class="topbar">
     <div class="brand">
       <span class="logo" aria-hidden="true"></span>
@@ -33,43 +36,62 @@
       <button role="tab" id="tab-photo" aria-selected="false" aria-controls="view-photo" tabindex="-1">Inspect a photo</button>
     </nav>
     <div class="status">
+      <span class="pill" id="conn-pill"><span class="dot"></span><span id="conn-text">Connecting…</span></span>
       <span class="pill" id="run-pill"><span class="dot"></span><span id="run-text">Paused</span></span>
       <span class="pill mono" id="device-pill">Model: …</span>
     </div>
   </header>
+  <div class="banner" id="offline" role="alert" hidden>
+    <svg class="ic"><use href="#i-plug"/></svg>
+    <span><b>Can't reach the AI server.</b> Is <code>python app.py</code> still running? Retrying automatically…</span>
+  </div>
+  <div class="sr-only" aria-live="polite" id="announce"></div>
 
-  <main>
+  <main id="main">
     <!-- ============ LINE VIEW ============ -->
     <section id="view-line" role="tabpanel" aria-labelledby="tab-line" class="view">
       <div class="grid">
         <div class="col-main">
           <div class="card line-card">
-            <canvas id="line" aria-label="Animated conveyor: items pass a sensor and camera; the pusher arm removes rejected items" role="img"></canvas>
+            <canvas id="line" role="img" aria-label="Animated conveyor: parts pass a sensor and camera; the pusher arm removes rejected parts. Decisions are listed in the inspection log below."></canvas>
           </div>
 
           <div class="card controls" aria-label="Line controls">
             <div class="btn-row">
-              <button class="btn primary" id="btn-run"><svg class="ic"><use href="#i-play"/></svg><span>Start</span></button>
-              <button class="btn" id="btn-step" title="Run until the next item is inspected"><svg class="ic"><use href="#i-step"/></svg><span>Step</span></button>
+              <button class="btn primary" id="btn-run" disabled><svg class="ic"><use href="#i-play"/></svg><span>Start</span></button>
+              <button class="btn" id="btn-step" title="Run until the next part is inspected, then pause" disabled><svg class="ic"><use href="#i-step"/></svg><span>Step</span></button>
               <button class="btn" id="btn-reset"><svg class="ic"><use href="#i-reset"/></svg><span>Reset</span></button>
             </div>
             <div class="field">
               <label for="speed">Belt speed <output id="speed-out" class="mono">150 px/s</output></label>
               <input type="range" id="speed" min="40" max="320" step="20" value="150">
             </div>
-            <div class="field">
-              <label for="thr">Reject threshold <output id="thr-out" class="mono">50%</output></label>
-              <input type="range" id="thr" min="5" max="95" step="5" value="50" aria-describedby="thr-help">
-              <p class="help" id="thr-help">Reject when the AI's fault probability is at or above this. Lower = catch more defects but throw away more good parts.</p>
+          </div>
+
+          <div class="card threshold" aria-labelledby="thr-title">
+            <div class="card-head">
+              <h2 id="thr-title">Reject threshold</h2>
+              <output id="thr-out" class="mono big-num" for="thr">50%</output>
             </div>
+            <input type="range" id="thr" min="5" max="95" step="5" value="50" aria-labelledby="thr-title" aria-describedby="thr-help thr-expect">
+            <div class="presets" role="group" aria-label="Threshold presets">
+              <button class="chip" data-t="25">High recall · 25%</button>
+              <button class="chip" data-t="50">Balanced · 50%</button>
+              <button class="chip" data-t="75">Low scrap · 75%</button>
+            </div>
+            <p class="expect" id="thr-expect">–</p>
+            <p class="help" id="thr-help">A part is rejected when the AI's fault probability is at or above this value. Lower = more defects caught, but more good parts thrown away.</p>
           </div>
 
           <div class="card">
             <div class="card-head">
-              <h2>Inspection log</h2>
-              <button class="btn small" id="btn-csv"><svg class="ic"><use href="#i-download"/></svg><span>Export CSV</span></button>
+              <h2>Inspection log <span class="help">(latest 100)</span></h2>
+              <div class="head-actions">
+                <label class="check small"><input type="checkbox" id="only-mistakes"> Mistakes only</label>
+                <button class="btn small" id="btn-csv"><svg class="ic"><use href="#i-download"/></svg><span>Export CSV</span></button>
+              </div>
             </div>
-            <div class="table-wrap">
+            <div class="table-wrap" tabindex="0" aria-label="Inspection log table">
               <table id="log">
                 <thead><tr><th>#</th><th>Tile</th><th>AI decision</th><th>Fault prob.</th><th>True label</th><th>Outcome</th><th>Time</th></tr></thead>
                 <tbody><tr class="empty"><td colspan="7">Press <b>Start</b> (or Space) to run the line.</td></tr></tbody>
@@ -78,31 +100,34 @@
           </div>
         </div>
 
-        <aside class="col-side">
+        <aside class="col-side" aria-label="Live results">
           <div class="kpis">
             <div class="kpi"><span class="k-label">Inspected</span><span class="k-val mono" id="k-n">0</span></div>
             <div class="kpi"><span class="k-label">AI accuracy</span><span class="k-val mono" id="k-acc">–</span></div>
-            <div class="kpi ok"><span class="k-label">Passed</span><span class="k-val mono" id="k-pass">0</span></div>
-            <div class="kpi bad"><span class="k-label">Rejected</span><span class="k-val mono" id="k-rej">0</span></div>
             <div class="kpi"><span class="k-label">Check time</span><span class="k-val mono" id="k-ms">–</span></div>
             <div class="kpi"><span class="k-label">Throughput</span><span class="k-val mono" id="k-tp">–</span></div>
           </div>
 
           <div class="card">
             <h2>Outcomes</h2>
-            <ul class="outcomes">
-              <li><svg class="ic ok"><use href="#i-check"/></svg><span>Defects caught</span><b class="mono" id="o-caught">0</b></li>
-              <li><svg class="ic bad"><use href="#i-x"/></svg><span>Defects escaped</span><b class="mono" id="o-escaped">0</b></li>
-              <li><svg class="ic warn"><use href="#i-alert"/></svg><span>Good parts rejected</span><b class="mono" id="o-false">0</b></li>
-              <li><svg class="ic ok"><use href="#i-check"/></svg><span>Good parts passed</span><b class="mono" id="o-goodpass">0</b></li>
-            </ul>
-            <p class="help">Escaped defects are the costly mistake: a faulty part reaches the customer.</p>
+            <table class="matrix" aria-describedby="matrix-help">
+              <thead><tr><th></th><th scope="col">Rejected</th><th scope="col">Passed</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">Real defect</th>
+                  <td class="cell ok"><svg class="ic"><use href="#i-check"/></svg><b class="mono" id="o-caught">0</b><span>caught</span></td>
+                  <td class="cell bad"><svg class="ic"><use href="#i-x"/></svg><b class="mono" id="o-escaped">0</b><span>escaped</span></td></tr>
+                <tr><th scope="row">Good part</th>
+                  <td class="cell warn"><svg class="ic"><use href="#i-alert"/></svg><b class="mono" id="o-false">0</b><span>false reject</span></td>
+                  <td class="cell ok"><svg class="ic"><use href="#i-check"/></svg><b class="mono" id="o-goodpass">0</b><span>passed</span></td></tr>
+              </tbody>
+            </table>
+            <p class="help" id="matrix-help">Escaped defects are the costly mistake: a faulty part reaches the customer.</p>
           </div>
 
           <div class="card">
             <h2>Accuracy over time</h2>
             <canvas id="spark" class="spark" role="img" aria-label="Running accuracy chart"></canvas>
-            <p class="help" id="spark-note">Running accuracy of the last decisions.</p>
+            <p class="help" id="spark-note">Running accuracy of the decisions so far.</p>
           </div>
 
           <div class="card last">
@@ -127,7 +152,7 @@
           <div class="card drop" id="drop" tabindex="0" role="button" aria-describedby="drop-help">
             <svg class="ic big"><use href="#i-upload"/></svg>
             <p><b>Drop a rubber surface photo here</b> or <span class="link">choose a file</span></p>
-            <p class="help" id="drop-help">JPG or PNG, up to 15 MB. The photo is cut into tiles and each tile gets a fault probability.</p>
+            <p class="help" id="drop-help">JPG or PNG, up to 15 MB. The photo is scaled to the training size (longer side 1280 px), cut into 160 px tiles, and every tile gets a fault probability.</p>
             <input type="file" id="file" accept="image/*" hidden>
           </div>
           <p class="error" id="photo-error" role="alert" hidden></p>
@@ -136,35 +161,42 @@
             <div id="demo-list" class="chips"></div>
           </div>
           <div class="card photo-card" id="photo-card" hidden>
-            <canvas id="photo" role="img" aria-label="Photo with defect heat map"></canvas>
+            <canvas id="photo" role="img" aria-label="Photo with defect heat map; the suspicious areas list gives the same information as text"></canvas>
             <p class="help mono" id="photo-hover">Hover over a tile to see its fault probability.</p>
           </div>
         </div>
-        <aside class="col-side">
+        <aside class="col-side" aria-label="Photo result">
           <div class="card">
-            <h2>Part verdict</h2>
+            <h2>Part result</h2>
             <div class="verdict" id="verdict"><span class="help">No photo inspected yet.</span></div>
           </div>
           <div class="card">
             <div class="field">
-              <label for="thr2">Reject threshold <output id="thr2-out" class="mono">50%</output></label>
+              <label for="thr2">Suspicious-area threshold <output id="thr2-out" class="mono">50%</output></label>
               <input type="range" id="thr2" min="5" max="95" step="5" value="50" aria-describedby="thr2-help">
-              <p class="help" id="thr2-help">Same setting as the Line view. Tiles at or above it are flagged.</p>
+              <p class="help" id="thr2-help">Same as the line's reject threshold. Tiles at or above it are marked for a closer look.</p>
+            </div>
+            <div class="field">
+              <label for="pthr">Part reject threshold <output id="pthr-out" class="mono">90%</output></label>
+              <input type="range" id="pthr" min="50" max="99" step="1" value="90" aria-describedby="pthr-help">
+              <p class="help" id="pthr-help">The whole part is rejected only if at least one tile reaches this. Stricter than the tile threshold because a photo has dozens of tiles, and one false alarm shouldn't scrap a good part.</p>
             </div>
             <label class="check"><input type="checkbox" id="show-boxes" checked> Show human-annotated defects (sample photos only)</label>
+          </div>
+          <div class="card">
+            <h2>Suspicious areas</h2>
+            <ol class="top" id="top-tiles"><li class="help">–</li></ol>
           </div>
           <div class="card">
             <h2>Legend</h2>
             <div class="legend"><span class="ramp" aria-hidden="true"></span><div class="ramp-labels mono"><span>0%</span><span>50%</span><span>100%</span></div></div>
             <ul class="legend-list">
-              <li><span class="sw flag" aria-hidden="true"></span>Flagged tile (≥ threshold)</li>
+              <li><span class="sw flag" aria-hidden="true"></span>Suspicious tile (≥ tile threshold)</li>
+              <li><span class="sw sel" aria-hidden="true"></span>Selected in the list</li>
               <li><span class="sw box" aria-hidden="true"></span>Annotated defect (ground truth)</li>
               <li><span class="sw skip" aria-hidden="true"></span>Background, not judged</li>
             </ul>
-          </div>
-          <div class="card">
-            <h2>Most suspicious tiles</h2>
-            <ol class="top" id="top-tiles"><li class="help">–</li></ol>
+            <p class="help">Part-level accuracy can't be measured on this dataset: every IRuDD photo contains a defect, so there are no good parts to test against.</p>
           </div>
         </aside>
       </div>

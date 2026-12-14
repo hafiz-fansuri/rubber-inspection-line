@@ -2,7 +2,6 @@
 #   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
 torch==2.11.0
 torchvision==0.26.0
-pygame-ce==2.5.8
 pillow==13.0.0
 scikit-learn==1.10.0
 pyyaml

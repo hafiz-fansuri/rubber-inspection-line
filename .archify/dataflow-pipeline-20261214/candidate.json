@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "diagram_type": "dataflow",
+  "meta": {
+    "title": "Data pipeline: from Kaggle photos to the app",
+    "output": "docs/diagrams/data-pipeline.html",
+    "quality_profile": "showcase",
+    "locale": "en"
+  },
+  "stages": [
+    { "label": "Source" },
+    { "label": "Prepare" },
+    { "label": "Train" },
+    { "label": "Report" },
+    { "label": "Use" }
+  ],
+  "nodes": [
+    { "id": "irudd", "type": "external", "label": "IRuDD (Kaggle)", "sublabel": "20,828 photos + boxes", "stage": 0, "tag": "CC BY 4.0" },
+    { "id": "prep", "type": "backend", "label": "prepare_data.py", "sublabel": "160 px tiles", "stage": 1, "tag": "blank filter" },
+    { "id": "crops", "type": "database", "label": "data/crops", "sublabel": "train / val / test", "stage": 1, "tag": "split by photo" },
+    { "id": "train", "type": "backend", "label": "train.py", "sublabel": "ResNet18, 15 epochs", "stage": 2, "tag": "AMP + 4 workers" },
+    { "id": "model", "type": "database", "label": "models/model.pt", "sublabel": "best val epoch", "stage": 2 },
+    { "id": "charts", "type": "backend", "label": "make_charts.py", "sublabel": "test-set report", "stage": 3 },
+    { "id": "docs", "type": "database", "label": "docs/images", "sublabel": "charts for README", "stage": 3 },
+    { "id": "curve", "type": "database", "label": "threshold.json", "sublabel": "catch vs scrap", "stage": 4 },
+    { "id": "app", "type": "frontend", "label": "app.py + web/", "sublabel": "inspection line", "stage": 4 }
+  ],
+  "flows": [
+    { "id": "download", "from": "irudd", "to": "prep", "label": "python -m kaggle", "variant": "emphasis" },
+    { "id": "tiles", "from": "prep", "to": "crops", "label": "labelled tiles", "variant": "emphasis" },
+    { "id": "learn", "from": "crops", "to": "train", "label": "train + val tiles", "variant": "emphasis" },
+    { "id": "save", "from": "train", "to": "model", "label": "weights" },
+    { "id": "score", "from": "model", "to": "charts", "label": "model" },
+    { "id": "testset", "from": "crops", "to": "charts", "label": "test tiles" },
+    { "id": "plots", "from": "charts", "to": "docs", "label": "PNG charts" },
+    { "id": "curvejson", "from": "charts", "to": "curve", "label": "threshold curve" },
+    { "id": "serve", "from": "model", "to": "app", "label": "loaded at start", "variant": "emphasis" },
+    { "id": "rates", "from": "curve", "to": "app", "label": "expected rates" }
+  ],
+  "cards": [
+    { "dot": "emerald", "title": "Tile rules", "items": ["Defect: ≥ 50 % of a box inside the tile", "Good: no box touches it", "Mostly-white or flat tiles dropped from both classes"] },
+    { "dot": "orange", "title": "Fair testing", "items": ["70/15/15 split decided by each photo's name", "Test photos are never trained on", "New model adopted only if it beats the old one on the same test set"] }
+  ]
+}

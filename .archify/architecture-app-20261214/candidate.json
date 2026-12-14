@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Rubber Inspection Line — app architecture",
+    "output": "docs/diagrams/architecture.html",
+    "quality_profile": "showcase",
+    "locale": "en"
+  },
+  "layout": { "mode": "auto" },
+  "components": [
+    { "id": "operator", "type": "external", "label": "Operator", "sublabel": "browser at localhost:8000" },
+    { "id": "ui", "type": "frontend", "label": "Web page", "sublabel": "web/index.html, app.css, app.js", "tag": "line + photo views" },
+    { "id": "server", "type": "backend", "label": "app.py HTTP server", "sublabel": "stdlib, 127.0.0.1:8000", "tag": "JSON API" },
+    { "id": "inspector", "type": "backend", "label": "Inspector", "sublabel": "resize, tiles, predict" },
+    { "id": "model", "type": "database", "label": "models/model.pt", "sublabel": "ResNet18 on CUDA" },
+    { "id": "tiles", "type": "database", "label": "Tile pool", "sublabel": "data/crops/test or demo/tiles" },
+    { "id": "photos", "type": "database", "label": "demo/photos", "sublabel": "4 unseen photos + labels" },
+    { "id": "curve", "type": "database", "label": "results/threshold.json", "sublabel": "catch vs scrap curve" }
+  ],
+  "boundaries": [
+    { "kind": "region", "label": "Python process (localhost only)", "wraps": ["server", "inspector", "model", "tiles", "photos", "curve"] }
+  ],
+  "connections": [
+    { "id": "use", "from": "operator", "to": "ui", "label": "clicks, keys", "variant": "emphasis" },
+    { "id": "api", "from": "ui", "to": "server", "label": "GET /api/next, POST /api/inspect", "variant": "emphasis" },
+    { "id": "call", "from": "server", "to": "inspector", "label": "next_tile / inspect_photo" },
+    { "id": "infer", "from": "inspector", "to": "model", "label": "batch predict" },
+    { "id": "pick", "from": "inspector", "to": "tiles", "label": "next test tile" },
+    { "id": "boxes", "from": "inspector", "to": "photos", "label": "annotated boxes" },
+    { "id": "info", "from": "server", "to": "curve", "label": "/api/info" }
+  ],
+  "cards": [
+    { "dot": "cyan", "title": "In the browser", "items": ["Animated belt, sensor, pusher arm", "Threshold applied at the sensor", "Dashboard, log, CSV export"] },
+    { "dot": "emerald", "title": "In Python", "items": ["Model runs on the GPU", "Uploads scaled to 1280 px, cut into 160 px tiles", "Blank background tiles not judged"] },
+    { "dot": "rose", "title": "Safety", "items": ["Listens on 127.0.0.1 only", "Uploads capped at 15 MB", "Server text escaped in the page"] }
+  ]
+}

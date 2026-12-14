@@ -6,15 +6,15 @@ A ResNet18 image classifier, trained on real production-line photos from the
 checks each patch of rubber surface. A virtual sensor triggers the check, a virtual pusher arm removes
 rejected parts, and a browser dashboard shows every decision live.
 
-![Line view of the browser app](docs/ui-line.jpg)
+![Line view of the browser app](docs/images/ui-line.jpg)
 
 | What | Result |
 |---|---|
-| Test accuracy (1,464 unseen tiles) | **86.3 %** |
-| Defects caught (recall) at the default 50 % threshold | **90.6 %** (663 / 732) |
-| Good tiles wrongly rejected | 18.0 % (132 / 732) |
-| Defects caught if you accept 33 % false rejects (threshold 25 %) | 97.1 % |
-| Inference time, RTX 3050 laptop GPU | ≈ 5–30 ms per tile (single), ≈ 8 ms per tile (whole photo, batched) |
+| Test accuracy (4,818 unseen tiles) | **87.9 %** |
+| Defects caught (recall) at the default 50 % threshold | **92.3 %** (2,224 / 2,409) |
+| Good tiles wrongly rejected | 16.6 % (399 / 2,409) |
+| Defects caught if you accept 37 % false rejects (threshold 25 %) | 97.9 % |
+| Inference time, RTX 3050 laptop GPU | ≈ 3 ms per tile back-to-back, 15–30 ms when the GPU idles between parts (laptop power saving), ≈ 8 ms per tile (whole photo, batched) |
 
 > **What is real and what is simulated?** The AI model and the photos are real. The conveyor belt,
 > the sensor and the pusher arm are simulated in software. No hardware is involved.
@@ -143,7 +143,7 @@ flowchart TD
 
 Sample tiles after preparation (top row: `defect`, bottom row: `good`):
 
-![Sample tiles](docs/samples.jpg)
+![Sample tiles](docs/images/samples.jpg)
 
 ---
 
@@ -196,10 +196,11 @@ The fix, `is_blank()` in `prepare_data.py`, drops any tile, from **both** classe
 - **Split by photo, not by tile:** all tiles from one photo go to the same split (70 % train, 15 %
   validation, 15 % test). If tiles from one photo were in both train and test, the model would be
   tested on surfaces it had already seen, and the score would be too optimistic.
-- **Subset:** 2,000 randomly chosen photos (fixed seed) gave 9,782 tiles. That's plenty for this
-  model and quick to train.
+- **Subset:** 6,000 randomly chosen photos (fixed seed) gave 29,880 tiles. An earlier model trained
+  on 2,000 photos scored 86.0 % on the same test tiles; the 6,000-photo model scores 87.9 %, so it
+  replaced it (see [docs/changelog.md](docs/changelog.md)).
 
-![Tiles per split](docs/dataset.png)
+![Tiles per split](docs/images/dataset.png)
 
 ---
 
@@ -212,27 +213,27 @@ The fix, `is_blank()` in `prepare_data.py`, drops any tile, from **both** classe
 | Input 224 × 224, ImageNet normalisation | Tiles are resized and colour-scaled the way the pretrained network expects | Same preprocessing in training, testing and the app |
 | Augmentation: random crop, flips, ±30° rotation, brightness/contrast jitter | Random changes to each training image | The model learns the *defect*, not one exact photo; rubber surfaces look valid in any orientation |
 | Class-weighted cross-entropy loss | Mistakes on the rarer class count more | Protection if classes are ever unbalanced |
-| AdamW, learning rate 3e-4, cosine schedule, 15 epochs, batch 32 | Standard fine-tuning settings | Stable and fast; about 1 minute per epoch on an RTX 3050 (4 GB) |
+| AdamW, learning rate 3e-4, cosine schedule, 15 epochs, batch 32 | Standard fine-tuning settings | Stable and fast; about 1–1.5 minutes per epoch for 20,824 tiles on an RTX 3050 (4 GB), using mixed precision and 2 image-loading workers |
 | Keep the best validation epoch | Save the model only when validation accuracy improves | Prevents keeping an over-trained final epoch |
 
-![Training curve](docs/training.png)
+![Training curve](docs/images/training.png)
 
-Validation accuracy rose from 77 % to 86 % and levelled off after about 11 epochs. More epochs on
-this subset would add little; more data or a detector would add more (see section 10).
+Validation accuracy rose from 84 % to 88 % and peaked at epoch 8; later epochs added nothing, so
+epoch 8 was kept. More data or a detector would add more than more epochs (see section 10).
 
 ---
 
 ## 6. Results
 
-### 6.1 Test set (1,464 tiles the model never saw)
+### 6.1 Test set (4,818 tiles the model never saw)
 
-![Confusion matrix](docs/confusion.png)
+![Confusion matrix](docs/images/confusion.png)
 
 | | Precision | Recall | F1 |
 |---|---|---|---|
-| defect | 0.83 | **0.91** | 0.87 |
-| good | 0.90 | 0.82 | 0.86 |
-| **Accuracy** | | | **0.863** |
+| defect | 0.85 | **0.92** | 0.88 |
+| good | 0.92 | 0.83 | 0.87 |
+| **Accuracy** | | | **0.879** |
 
 The model leans towards rejecting. For quality control this is the safer side: a wrongly rejected
 good part costs a re-check, while an escaped defect reaches the customer.
@@ -242,33 +243,34 @@ good part costs a re-check, while an escaped defect reaches the customer.
 The model outputs a probability, and the threshold turns it into a decision. Moving the threshold
 trades **defects caught** against **good parts thrown away**:
 
-![Threshold trade-off](docs/threshold.png)
+![Threshold trade-off](docs/images/threshold.png)
 
 | Threshold | Defects caught | Good tiles rejected | When you'd use it |
 |---|---|---|---|
-| 10 % | 98.9 % | 48.8 % | safety-critical parts; humans re-check the rejects |
-| 25 % | 97.1 % | 32.9 % | high-recall screening |
-| **50 % (default)** | **90.6 %** | **18.0 %** | balanced |
-| 75 % | 77.5 % | 9.3 % | low scrap, cheap parts |
-| 90 % | 57.2 % | 2.6 % | flag only very obvious defects |
+| 10 % | 99.6 % | 54.9 % | safety-critical parts; humans re-check the rejects |
+| 25 % | 97.9 % | 36.9 % | high-recall screening |
+| **50 % (default)** | **92.3 %** | **16.6 %** | balanced |
+| 75 % | 79.4 % | 7.1 % | low scrap, cheap parts |
+| 90 % | 60.3 % | 3.4 % | flag only very obvious defects |
 
 In the app, the **Reject threshold** slider changes this live.
 
 ### 6.3 Shortcut check: is it really looking at the rubber?
 
-![Edge vs surface](docs/edge_vs_surface.png)
+![Edge vs surface](docs/images/edge_vs_surface.png)
 
-On plain rubber surface the accuracy is 85.7 %, close to the overall score. So the model mostly
+On plain rubber surface the accuracy is 87.4 %, close to the overall score. So the model mostly
 learned from the rubber itself, not from whether background is visible. Edge tiles (≥ 30 %
-background) are a little easier (90.1 %): a small leftover bias, noted honestly.
+background) are a little easier (90.8 %): a small leftover bias, noted honestly.
 
 ### 6.4 What the mistakes look like
 
-![Mistakes](docs/mistakes.jpg)
+![Mistakes](docs/images/mistakes.jpg)
 
 - **Top row: missed defects.** Very faint specks and pits that are hard to see even for a person.
-- **Bottom row: false rejects.** Many of these "good" tiles show visible specks or marks. These are
-  probably defects the annotators did not box, or dust. Some "false rejects" may therefore be the
+- **Bottom row: false rejects.** Several of these "good" tiles show visible specks or marks, probably
+  defects the annotators did not box, or dust. Others are bright, glare-like strips near an edge,
+  where lighting rather than the rubber misleads the model. Some "false rejects" may therefore be the
   model being right and the label being incomplete, a normal issue with real factory data.
 
 ---
@@ -292,13 +294,26 @@ background) are a little easier (90.1 %): a small leftover bias, noted honestly.
 
 ### Inspect-a-photo view
 
-Drop any rubber surface photo (or click a bundled sample) to get a **defect heat map**. Every tile is
-coloured by its fault probability, tiles at or above the threshold get a white border, and
-background tiles are hatched and not judged. For the bundled samples, the **human-annotated defects**
-are drawn as blue boxes, so you can compare the AI with the ground truth. The panel gives a
-part-level verdict (REJECT if any tile is flagged) and lists the most suspicious tiles.
+Drop any rubber surface photo (or click a bundled sample) to get a **defect heat map**. The photo is
+first scaled so its longer side is 1280 px (the training scale), then covered with 160 px tiles; the
+last row and column are aligned to the edge so no strip is missed. Every tile is coloured by its fault
+probability, tiles at or above the threshold get a white border, and background tiles are hatched and
+not judged. For the bundled samples, the **human-annotated defects** are drawn as blue boxes, so you
+can compare the AI with the ground truth.
 
-![Photo inspection view](docs/ui-photo.jpg)
+The part result uses **two thresholds**, because a photo has dozens of tiles and one false alarm
+should not scrap a good part:
+
+| Result | Rule |
+|---|---|
+| ✕ **REJECT** | at least one tile ≥ the part reject threshold (default 90 %) |
+| 👁 **CHECK** | no tile reaches 90 %, but some are ≥ the suspicious-area threshold: a person should look |
+| ✓ **PASS** | no tile reaches the suspicious-area threshold |
+
+Click an entry in the *Suspicious areas* list to highlight that tile on the photo. Part-level accuracy
+cannot be measured on IRuDD, because every photo in it contains a defect.
+
+![Photo inspection view](docs/images/ui-photo.jpg)
 
 ### Design notes
 
@@ -314,13 +329,13 @@ part-level verdict (REJECT if any tile is flagged) and lists the most suspicious
 
 | Endpoint | Returns |
 |---|---|
-| `GET /api/info` | classes, device, number of test tiles, test-accuracy line |
+| `GET /api/info` | classes, device, number of test tiles, test-accuracy line, threshold curve (from `results/threshold.json`) |
 | `GET /api/next` | next test tile (base64 JPEG), true label, class probabilities, inference ms |
-| `POST /api/inspect` | body = image bytes (≤ 15 MB) → tile grid of fault probabilities, annotated boxes if it's a demo photo |
+| `POST /api/inspect` | body = image bytes (≤ 15 MB) → list of tiles (`x`, `y`, fault probability or `null` for background), annotated boxes if it's a demo photo |
 | `GET /api/demo-photos` | list of bundled sample photos |
 
-The original **Pygame desktop version** is still available as an offline backup:
-`.\.venv\Scripts\python.exe line_sim.py`.
+If the server stops, the page shows a red banner and keeps retrying; the line resumes by itself when
+the server is back. `test_app.py` starts a real server on a free port and checks every endpoint.
 
 ---
 
@@ -333,11 +348,12 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 
 # 2. Download IRuDD (3.3 GB). Needs a Kaggle API token in %USERPROFILE%\.kaggle\
-.\.venv\Scripts\kaggle.exe datasets download arashlagzian/irudd-industrial-rubber-defect-detection-dataset -p data\raw --unzip
+.\.venv\Scripts\python.exe -m kaggle datasets download arashlagzian/irudd-industrial-rubber-defect-detection-dataset -p data\raw --unzip
 
-# 3. Cut tiles (≈ 2 min), check the tile rules, train (≈ 15 min on an RTX 3050)
-.\.venv\Scripts\python.exe prepare_data.py --raw data/raw/IRuDD --tile 160 --max-images 2000
+# 3. Cut tiles (≈ 10 min, faster on an SSD), check the tile rules, train (≈ 20 min on an RTX 3050)
+.\.venv\Scripts\python.exe prepare_data.py --raw data/raw/IRuDD --tile 160 --max-images 6000
 .\.venv\Scripts\python.exe test_prepare.py
+.\.venv\Scripts\python.exe test_app.py
 .\.venv\Scripts\python.exe train.py --epochs 15
 
 # 4. Charts for this README, then the app
@@ -362,12 +378,12 @@ rubber-inspection-line/
 ├── prepare_data.py     # detection labels → classifier tiles (tile rule, blank filter, balance, split)
 ├── test_prepare.py     # self-checks for the tile rule and blank filter
 ├── train.py            # fine-tune ResNet18, save best model + metrics + history
-├── make_charts.py      # regenerate the charts in docs/
-├── line_sim.py         # Pygame desktop version (backup)
+├── test_app.py         # self-checks for tile placement and every API endpoint
+├── make_charts.py      # regenerate the charts in docs/images/ and results/threshold.json
 ├── models/model.pt     # trained model (43 MB)
-├── results/            # metrics.txt (test report), history.csv (per-epoch numbers)
+├── results/            # metrics.txt (test report), history.csv (per-epoch numbers), threshold.json
 ├── demo/               # 200 test tiles + 4 unseen photos with labels, so the app runs without the dataset
-├── docs/               # charts and screenshots used in this README
+├── docs/               # project docs (how it works, decisions, usage, audit...) and images/
 └── data/               # (not in git) raw dataset and generated tiles
 ```
 
@@ -384,7 +400,7 @@ rubber-inspection-line/
 - IRuDD has no defect-free photos. `good` tiles come from clean areas of defective photos, so a
   defect the annotators missed becomes a wrong `good` label (label noise).
 - All defect types share one label. The model says *that* there is a defect, not *which kind*.
-- Trained on 2,000 of 20,828 photos from two production lines. Results on other products, cameras or
+- Trained on 6,000 of 20,828 photos from two production lines. Results on other products, cameras or
   lighting may differ.
 
 **Next steps**
